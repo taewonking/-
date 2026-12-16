@@ -56,6 +56,7 @@ class MenuItem(BaseModel):
 
 class MenuResult(BaseModel):
     restaurantType: str
+    allNames: list[str]  # 메뉴판 글자부터 전부 옮겨 적게 해서 빠뜨리는 것 방지
     items: list[MenuItem]
     topPick: str | None
     localSpecialty: str | None
@@ -87,11 +88,13 @@ User preferences:
 
 Fields:
 - restaurantType: brief description of cuisine type
+- allNames: FIRST copy the original name of EVERY dish printed on the menu, going column by column, section by section. Do not skip, merge or summarize
+- items: one entry for EVERY name in allNames, in the same order. len(items) must equal len(allNames)
 - name: translated name in {lang_label}
 - originalName: original name on menu
 - price: price as shown, or empty string if not shown
 - emoji: single most relevant food emoji
-- description: 1-2 sentences about ingredients, taste, texture in {lang_label}
+- description: 1 short sentence about ingredients, taste, texture in {lang_label}
 - tags: short tags in {lang_label}
 - allergyWarning: warning in {lang_label} if the item contains or may contain the user's allergens, else null
 - recommended: true for 2-4 best matching items, false for others
@@ -100,11 +103,14 @@ Fields:
 - localSpecialty: most iconic local dish name if visible, else null
 
 Rules:
+- List the whole menu, even if it has 50+ dishes and even if a dish does not suit the user. Preferences only affect "recommended", never which items are listed
+- If dishes with the same name appear in different sections, list each one and include the section in its name
 - Never recommend an item that conflicts with the user's allergies or diet type
 - If the photo is not a menu, return an empty items list"""
 
     client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
-    for n, model in enumerate(MODELS):
+    best, last_error = None, None
+    for model in MODELS:
         try:
             response = client.models.generate_content(
                 model=model,
@@ -114,15 +120,29 @@ Rules:
                     response_schema=MenuResult,
                 ),
             )
-            break
-        except errors.ServerError as e:
+            if not response.text:
+                raise ValueError("AI가 빈 응답을 보냈습니다")
+            result = MenuResult.model_validate_json(response.text).model_dump()
+        except (errors.ServerError, ValueError) as e:  # 서버 과부하, 빈 응답, 중간에 잘린 응답
             print(f"[MenuGenie] {model} 실패: {e}")
-            if n == len(MODELS) - 1:
-                raise
+            last_error = e
             time.sleep(2)
-    if not response.text:
-        raise ValueError("AI가 빈 응답을 보냈습니다")
-    result = MenuResult.model_validate_json(response.text).model_dump()
+            continue
+        except errors.ClientError:
+            if best:  # 이미 받아둔 결과가 있으면 그거라도 보여줌
+                break
+            raise
+
+        got, total = len(result["items"]), len(result["allNames"])
+        print(f"[MenuGenie] {model}: 메뉴 {total}개 중 {got}개 분석")
+        if best is None or got > len(best["items"]):
+            best = result
+        if got >= total * 0.9:
+            break
+
+    if best is None:
+        raise last_error
+    result = best
 
     # 알레르기 경고가 붙은 메뉴는 AI가 추천했더라도 추천에서 제외
     if allergies:
