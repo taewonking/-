@@ -1,12 +1,14 @@
 import streamlit as st
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
 from PIL import Image, ImageOps
 import html
 import io
+import time
 
-MODEL = "gemini-3.5-flash-lite"
+# 서버가 붐비면(503) 위에서부터 차례로 다시 시도
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
 
 # ── 페이지 설정 ────────────────────────────────────────────
 st.set_page_config(page_title="메뉴지니 🍜", page_icon="🍜", layout="centered")
@@ -102,14 +104,22 @@ Rules:
 - If the photo is not a menu, return an empty items list"""
 
     client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=[types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"), prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=MenuResult,
-        ),
-    )
+    for n, model in enumerate(MODELS):
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=[types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"), prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=MenuResult,
+                ),
+            )
+            break
+        except errors.ServerError as e:
+            print(f"[MenuGenie] {model} 실패: {e}")
+            if n == len(MODELS) - 1:
+                raise
+            time.sleep(2)
     if not response.text:
         raise ValueError("AI가 빈 응답을 보냈습니다")
     result = MenuResult.model_validate_json(response.text).model_dump()
