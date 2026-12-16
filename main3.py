@@ -97,7 +97,7 @@ Fields:
 - description: 1 short sentence about ingredients, taste, texture in {lang_label}
 - tags: short tags in {lang_label}
 - allergyWarning: warning in {lang_label} if the item contains or may contain the user's allergens, else null
-- recommended: true for 2-4 best matching items, false for others
+- recommended: true for 3-6 best matching items, false for others
 - recommendReason: why this suits the user in {lang_label} if recommended, else null
 - topPick: name of the single best recommended item
 - localSpecialty: most iconic local dish name if visible, else null
